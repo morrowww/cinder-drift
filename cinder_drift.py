@@ -99,5 +99,127 @@ def _sha256_file(path: Path) -> str:
             chunk = fh.read(65536)
             if not chunk:
                 break
+            h.update(chunk)
+    return h.hexdigest()
 
-# Core engine work in progress
+
+def _canonical_payload_bytes(manifest_body: Dict[str, Any]) -> bytes:
+    return json.dumps(manifest_body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def sign_manifest(manifest_body: Dict[str, Any], signing_key: bytes) -> str:
+    return hmac.new(signing_key, _canonical_payload_bytes(manifest_body), hashlib.sha256).hexdigest()
+
+
+def verify_manifest_signature(manifest: Dict[str, Any], signing_key: bytes) -> bool:
+    sig = manifest.get("hmac_sha256")
+    if not isinstance(sig, str) or not sig:
+        return False
+    body = {k: v for k, v in manifest.items() if k != "hmac_sha256"}
+    expected = sign_manifest(body, signing_key)
+    return hmac.compare_digest(sig, expected)
+
+
+def snapshot_directory(root: Path, ignore_dirs: Iterable[str] = DEFAULT_IGNORE_DIRS) -> Dict[str, FileRecord]:
+    """Deterministically hash and stat every regular file beneath `root`."""
+    ignored = set(ignore_dirs)
+    records: Dict[str, FileRecord] = {}
+    root = root.resolve()
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in ignored)
+        for fname in sorted(filenames):
+            fpath = Path(dirpath) / fname
+            if fpath.is_symlink() or not fpath.is_file():
+                continue
+            st = fpath.stat()
+            perm = stat.S_IMODE(st.st_mode)
+            rel = fpath.relative_to(root).as_posix()
+            records[rel] = FileRecord(
+                rel_path=rel,
+                sha256=_sha256_file(fpath),
+                size=st.st_size,
+                mode_int=perm,
+                mode_octal=f"{perm:04o}",
+                uid=st.st_uid,
+                gid=st.st_gid,
+                is_suid=bool(perm & stat.S_ISUID),
+                is_sgid=bool(perm & stat.S_ISGID),
+                world_writable=bool(perm & stat.S_IWOTH),
+            )
+    return records
+
+
+def build_baseline(root: Path, signing_key: Optional[bytes] = None) -> Dict[str, Any]:
+    """Create a baseline manifest (optionally sealed with HMAC-SHA256)."""
+    records = snapshot_directory(root)
+    body: Dict[str, Any] = {
+        "schema": "cinder-drift/v1",
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "root": str(root.resolve()),
+        "files": {k: dataclasses.asdict(v) for k, v in sorted(records.items())},
+    }
+    manifest = dict(body)
+    if signing_key is not None:
+        manifest["hmac_sha256"] = sign_manifest(body, signing_key)
+    return manifest
+
+
+def _is_sensitive(rel_path: str) -> bool:
+    low = rel_path.lower()
+    return any(tok in low for tok in SENSITIVE_TOKENS)
+
+
+def compare_against_baseline(
+    root: Path,
+    manifest: Dict[str, Any],
+    signing_key: Optional[bytes] = None,
+) -> DriftReport:
+    """Compare live directory contents and POSIX permissions against a saved baseline."""
+    events: List[DriftEvent] = []
+    sig_valid: Optional[bool] = None
+
+    if signing_key is not None:
+        sig_valid = verify_manifest_signature(manifest, signing_key)
+        if not sig_valid:
+            events.append(
+                DriftEvent(
+                    event_type="MANIFEST_TAMPERED",
+                    severity="CRITICAL",
+                    path="<manifest>",
+                    detail="HMAC-SHA256 signature verification failed — baseline manifest was altered or forged!",
+                )
+            )
+
+    base_files: Dict[str, Dict[str, Any]] = manifest.get("files", {})
+    live_files = snapshot_directory(root)
+
+    # Check modified, permission-drifted, and deleted files
+    for rel, base in sorted(base_files.items()):
+        live = live_files.get(rel)
+        if live is None:
+            events.append(
+                DriftEvent(
+                    event_type="DELETED",
+                    severity="HIGH",
+                    path=rel,
+                    detail=f"Baselined file missing (expected sha256={base['sha256'][:16]}…).",
+                )
+            )
+            continue
+
+        if live.sha256 != base["sha256"]:
+            sev = "CRITICAL" if _is_sensitive(rel) else "HIGH"
+            events.append(
+                DriftEvent(
+                    event_type="CONTENT_MODIFIED",
+                    severity=sev,
+                    path=rel,
+                    detail=f"SHA-256 drifted {base['sha256'][:12]}… → {live.sha256[:12]}… (size {base['size']} → {live.size} B).",
+                )
+            )
+
+        if live.mode_int != base["mode_int"]:
+            escalated = (
+
+# Extended engine checks pending
