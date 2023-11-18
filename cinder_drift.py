@@ -221,5 +221,107 @@ def compare_against_baseline(
 
         if live.mode_int != base["mode_int"]:
             escalated = (
+                (live.is_suid and not base.get("is_suid", False))
+                or (live.is_sgid and not base.get("is_sgid", False))
+                or (live.world_writable and not base.get("world_writable", False))
+            )
+            if escalated:
+                flags = []
+                if live.is_suid and not base.get("is_suid", False):
+                    flags.append("SUID")
+                if live.is_sgid and not base.get("is_sgid", False):
+                    flags.append("SGID")
+                if live.world_writable and not base.get("world_writable", False):
+                    flags.append("WORLD-WRITABLE")
+                events.append(
+                    DriftEvent(
+                        event_type="PERMISSION_ESCALATION",
+                        severity="CRITICAL",
+                        path=rel,
+                        detail=f"Mode escalated {base['mode_octal']} → {live.mode_octal} ({', '.join(flags)} added!).",
+                    )
+                )
+            else:
+                events.append(
+                    DriftEvent(
+                        event_type="PERMISSION_DRIFT",
+                        severity="MEDIUM",
+                        path=rel,
+                        detail=f"POSIX mode changed {base['mode_octal']} → {live.mode_octal}.",
+                    )
+                )
 
-# Extended engine checks pending
+    # Check newly added files
+    for rel, live in sorted(live_files.items()):
+        if rel not in base_files:
+            risky = live.is_suid or live.is_sgid or live.world_writable or bool(live.mode_int & 0o111)
+            sev = "HIGH" if risky else "MEDIUM"
+            events.append(
+                DriftEvent(
+                    event_type="ADDED",
+                    severity=sev,
+                    path=rel,
+                    detail=f"Untracked file appeared (mode {live.mode_octal}, {live.size} B, sha256={live.sha256[:12]}…).",
+                )
+            )
+
+    # Compute integrity score
+    penalties = {"CRITICAL": 35, "HIGH": 20, "MEDIUM": 10, "LOW": 5}
+    score = max(0, 100 - sum(penalties.get(e.severity, 5) for e in events))
+    if not events:
+        status = "CLEAN"
+    elif any(e.severity == "CRITICAL" for e in events):
+        status = "COMPROMISED"
+    else:
+        status = "DRIFT_DETECTED"
+
+    return DriftReport(
+        root=str(root.resolve()),
+        baseline_created_at=str(manifest.get("created_at", "")),
+        checked_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        files_baselined=len(base_files),
+        files_scanned=len(live_files),
+        manifest_signature_valid=sig_valid,
+        integrity_score=score,
+        status=status,
+        events=events,
+    )
+
+
+# ── Burgundy / Matrix Terminal HUD Rendering ────────────────────────────────
+
+def render_drift_report(report: DriftReport) -> str:
+    st_col = GREEN if report.status == "CLEAN" else AMBER if report.status == "DRIFT_DETECTED" else CRIMSON
+    hmac_txt = (
+        f"{GREEN}VALID{RST}"
+        if report.manifest_signature_valid is True
+        else f"{CRIMSON}INVALID / TAMPERED{RST}"
+        if report.manifest_signature_valid is False
+        else f"{MUTED}UNSIGNED{RST}"
+    )
+    lines = [
+        f"{CRIMSON}{BOLD}┌─ CINDER-DRIFT v{VERSION} // CRYPTOGRAPHIC FILE-INTEGRITY MONITOR ──────────────┐{RST}",
+        f"{CRIMSON}│{RST} {WHITE}{BOLD}TARGET{RST}    : {WHITE}{report.root}{RST}",
+        f"{CRIMSON}│{RST} {WHITE}{BOLD}MANIFEST{RST}  : HMAC-SHA256 {hmac_txt}   {MUTED}|{RST}  Baselined: {WHITE}{report.files_baselined}{RST}  Scanned: {WHITE}{report.files_scanned}{RST}",
+        f"{CRIMSON}│{RST} {WHITE}{BOLD}POSTURE{RST}   : {st_col}{BOLD}{report.status}  ({report.integrity_score}/100){RST}",
+        f"{CRIMSON}├───────────────────────────────────────────────────────────────────────────────┤{RST}",
+    ]
+    if not report.events:
+        lines.append(f"{CRIMSON}│{RST} {GREEN}{BOLD}[ CLEAN  ]{RST} {WHITE}Zero integrity or permission deviations detected.{RST}")
+    else:
+        for ev in report.events:
+            col = CRIMSON if ev.severity == "CRITICAL" else ROSE if ev.severity == "HIGH" else AMBER
+            lines.append(
+                f"{CRIMSON}│{RST} {col}{BOLD}[{ev.severity:<8}]{RST} {WHITE}{BOLD}{ev.event_type:<21}{RST} {ROSE}{ev.path}{RST}"
+            )
+            lines.append(f"{CRIMSON}│{RST}            {MUTED}↳ {ev.detail}{RST}")
+    lines.append(f"{CRIMSON}{BOLD}└───────────────────────────────────────────────────────────────────────────────┘{RST}")
+    return "\n".join(lines)
+
+
+def run_demo(as_json: bool = False) -> int:
+    """Run an isolated end-to-end FIM baseline + posture drift simulation."""
+    demo_key = b"cinder-drift-lab-hmac-key"
+    with tempfile.TemporaryDirectory(prefix="cinder_drift_lab_") as tmp:
+
+# CLI & HUD integration pending
