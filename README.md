@@ -17,3 +17,19 @@
 ## Quick Start
 
 ```bash
+# Run isolated end-to-end FIM drift simulation
+python3 cinder_drift.py --demo
+
+# Create an HMAC-signed baseline for a directory
+python3 cinder_drift.py init /path/to/etc -o baseline.json --key "your-hmac-secret"
+
+# Verify live state against the baseline
+python3 cinder_drift.py verify /path/to/etc -m baseline.json --key "your-hmac-secret"
+
+# Run unit tests
+python3 -m unittest -v
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

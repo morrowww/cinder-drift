@@ -323,5 +323,85 @@ def run_demo(as_json: bool = False) -> int:
     """Run an isolated end-to-end FIM baseline + posture drift simulation."""
     demo_key = b"cinder-drift-lab-hmac-key"
     with tempfile.TemporaryDirectory(prefix="cinder_drift_lab_") as tmp:
+        root = Path(tmp)
+        (root / "etc").mkdir()
+        (root / "bin").mkdir()
 
-# CLI & HUD integration pending
+        sshd = root / "etc" / "sshd_config"
+        sshd.write_text("PermitRootLogin no\nPasswordAuthentication no\n", encoding="utf-8")
+        os.chmod(sshd, 0o600)
+
+        policy = root / "etc" / "audit.rules"
+        policy.write_text("-w /etc/sudoers -p wa -k scope\n", encoding="utf-8")
+        os.chmod(policy, 0o640)
+
+        helper = root / "bin" / "backup.sh"
+        helper.write_text("#!/bin/sh\necho 'verified backup'\n", encoding="utf-8")
+        os.chmod(helper, 0o750)
+
+        # Seal baseline
+        manifest = build_baseline(root, signing_key=demo_key)
+
+        # Simulate realistic unauthorized drift
+        sshd.write_text("PermitRootLogin yes\nPasswordAuthentication yes\n", encoding="utf-8")
+        os.chmod(helper, 0o777)          # world-writable permission escalation!
+        policy.unlink()                  # audit policy deleted!
+        rogue = root / "bin" / "untracked_cron.sh"
+        rogue.write_text("#!/bin/sh\n# untracked persistence test\n", encoding="utf-8")
+        os.chmod(rogue, 0o755)
+
+        report = compare_against_baseline(root, manifest, signing_key=demo_key)
+
+    if as_json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(render_drift_report(report))
+    return 0
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="cinder-drift",
+        description="Cryptographic File-Integrity Monitor (FIM) with HMAC-SHA256 signed baselines.",
+    )
+    parser.add_argument("--demo", action="store_true", help="Run isolated temporary-directory drift simulation.")
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON report.")
+
+    sub = parser.add_subparsers(dest="cmd")
+    p_init = sub.add_parser("init", help="Build and save a baseline manifest for a directory.")
+    p_init.add_argument("directory", help="Target directory to baseline.")
+    p_init.add_argument("-o", "--output", required=True, help="Output JSON manifest path.")
+    p_init.add_argument("--key", help="Optional HMAC-SHA256 signing secret.")
+
+    p_verify = sub.add_parser("verify", help="Verify a directory against a saved baseline manifest.")
+    p_verify.add_argument("directory", help="Target directory to check.")
+    p_verify.add_argument("-m", "--manifest", required=True, help="Baseline JSON manifest path.")
+    p_verify.add_argument("--key", help="Optional HMAC-SHA256 signing secret.")
+
+    args = parser.parse_args(argv)
+
+    if args.demo or args.cmd is None:
+        return run_demo(as_json=args.json)
+
+    key_bytes = args.key.encode("utf-8") if getattr(args, "key", None) else None
+
+    if args.cmd == "init":
+        manifest = build_baseline(Path(args.directory), signing_key=key_bytes)
+        Path(args.output).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        print(f"Baseline sealed: {len(manifest['files'])} files → {args.output}")
+        return 0
+
+    if args.cmd == "verify":
+        manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+        report = compare_against_baseline(Path(args.directory), manifest, signing_key=key_bytes)
+        if args.json:
+            print(json.dumps(report.to_dict(), indent=2))
+        else:
+            print(render_drift_report(report))
+        return 0 if report.status == "CLEAN" else 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
