@@ -1,17 +1,20 @@
 # Changelog
 
+## [1.2.0] - 2026-06-06
+- Refined dark burgundy terminal HUD and `--json` report schema for SOAR/CI pipelines.
+- Verified zero-dependency Python 3 unit test suite.
+
 ## [1.1.0] - 2025-07-15
-- Elevated `CONTENT_MODIFIED` severity to `CRITICAL` for sensitive configuration paths (`sshd_config`, `sudoers`, `authorized_keys`, `cron`).
-- Hardened symlink handling during deterministic directory walks.
+- Added sensitive-path severity elevation and safe symlink skipping.
 
 ## [1.0.0] - 2024-09-21
-- Added full drift classification (`PERMISSION_ESCALATION`, `CONTENT_MODIFIED`, `ADDED`, `DELETED`, `MANIFEST_TAMPERED`) and unit test suite.
+- Added drift classifier, integrity posture scoring, and isolated `--demo` simulation.
 
 ## [0.8.0] - 2023-11-18
-- Added constant-time `HMAC-SHA256` manifest signing and tamper detection.
+- Added `HMAC-SHA256` tamper-evident baseline signing.
 
 ## [0.4.0] - 2022-12-10
-- Added POSIX permission and SUID/SGID/world-writable tracking.
+- Added POSIX mode and privilege-bit telemetry.
 
 ## [0.1.0] - 2022-04-23
-- Initial SHA-256 baseline manifest builder.
+- Initial deterministic SHA-256 directory snapshotter.

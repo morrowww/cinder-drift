@@ -28,7 +28,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 
 # ANSI palette — obsidian / crimson / bone-white
 RST = "\033[0m"
