@@ -30,6 +30,17 @@ python3 cinder_drift.py verify /path/to/etc -m baseline.json --key "your-hmac-se
 python3 -m unittest -v
 ```
 
+## Version History
+
+| Version | Date | Highlights & Feature Additions |
+| :--- | :--- | :--- |
+| **`v1.2.0`** | `2026-06` | Refined dark burgundy ANSI HUD, `--json` SOAR report schema, and zero-dependency documentation. |
+| **`v1.1.0`** | `2025-07` | Elevated `CONTENT_MODIFIED` severity to `CRITICAL` for sensitive configs (`sshd_config`, `sudoers`, `authorized_keys`) and hardened symlink skipping. |
+| **`v1.0.0`** | `2024-09` | First stable release: drift classifier (`PERMISSION_ESCALATION`, `CONTENT_MODIFIED`, `ADDED`, `DELETED`), posture scoring, `--demo`, and unit tests. |
+| **`v0.8.0`** | `2023-11` | Implemented canonical JSON `HMAC-SHA256` manifest signing and constant-time tamper detection (`MANIFEST_TAMPERED`). |
+| **`v0.4.0`** | `2022-12` | Added POSIX permission, `uid`/`gid`, and `SUID`/`SGID`/world-writable escalation telemetry. |
+| **`v0.1.0`** | `2022-04` | Initial deterministic directory SHA-256 baseline snapshot utility. |
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
